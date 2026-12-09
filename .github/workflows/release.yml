@@ -1,0 +1,182 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - '**'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: '要发布的 tag 名称（手动触发时使用）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  tag-annotation:
+    runs-on: ubuntu-latest
+    outputs:
+      tag_name: ${{ steps.extract.outputs.tag_name }}
+      has_annotation: ${{ steps.extract.outputs.has_annotation }}
+      annotation: ${{ steps.extract.outputs.annotation }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Extract tag annotation
+        id: extract
+        shell: bash
+        env:
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
+        run: |
+          set -euo pipefail
+
+          # ---------- 1. 解析目标 tag 名称 ----------
+          if [[ -n "${INPUT_TAG_NAME:-}" ]]; then
+            TAG_NAME="$INPUT_TAG_NAME"
+          elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          else
+            TAG_NAME=""
+          fi
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+          # 统一写多行 output，使用随机 delimiter 防止内容冲突
+          write_annotation() {
+            local value="$1"
+            local delim="EOF_$(date +%s%N)_${RANDOM}${RANDOM}"
+            {
+              echo "annotation<<${delim}"
+              if [[ -n "$value" ]]; then
+                printf '%s\n' "$value"
+              fi
+              echo "${delim}"
+            } >> "$GITHUB_OUTPUT"
+          }
+
+          # ---------- 2. 非 tag 场景：直接输出空 ----------
+          if [[ -z "$TAG_NAME" ]]; then
+            echo "No tag resolved; outputting empty annotation."
+            echo "has_annotation=false" >> "$GITHUB_OUTPUT"
+            write_annotation ""
+            exit 0
+          fi
+
+          # ---------- 3. 强制重新拉取原始 tag 对象（关键） ----------
+          if ! git fetch --no-tags --force origin \
+                "refs/tags/${TAG_NAME}:refs/tags/${TAG_NAME}"; then
+            echo "::warning::Failed to fetch tag ${TAG_NAME}; annotation will be empty."
+            echo "has_annotation=false" >> "$GITHUB_OUTPUT"
+            write_annotation ""
+            exit 0
+          fi
+
+          # ---------- 4. 判断对象类型 ----------
+          OBJ_TYPE=$(git cat-file -t "refs/tags/${TAG_NAME}" 2>/dev/null || echo "unknown")
+          echo "Object type for refs/tags/${TAG_NAME}: ${OBJ_TYPE}"
+
+          ANNOTATION=""
+          HAS_ANNOTATION="false"
+
+          if [[ "$OBJ_TYPE" == "tag" ]]; then
+            ANNOTATION=$(git for-each-ref --format='%(contents)' "refs/tags/${TAG_NAME}")
+            if [[ -n "$ANNOTATION" ]]; then
+              HAS_ANNOTATION="true"
+            fi
+          else
+            ANNOTATION=""
+          fi
+
+          echo "has_annotation=${HAS_ANNOTATION}" >> "$GITHUB_OUTPUT"
+          write_annotation "$ANNOTATION"
+
+      - name: Show result
+        env:
+          TAG_NAME: ${{ steps.extract.outputs.tag_name }}
+          HAS_ANNOTATION: ${{ steps.extract.outputs.has_annotation }}
+          ANNOTATION: ${{ steps.extract.outputs.annotation }}
+        run: |
+          echo "Tag: ${TAG_NAME}"
+          echo "Has annotation: ${HAS_ANNOTATION}"
+          echo "--- annotation begin ---"
+          printf '%s\n' "$ANNOTATION"
+          echo "--- annotation end ---"
+
+  build-and-release:
+    needs: tag-annotation
+    if: needs.tag-annotation.outputs.tag_name != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag-annotation.outputs.tag_name }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+
+      - name: Install MinGW-w64 (cross compilers)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            gcc-mingw-w64-i686 \
+            gcc-mingw-w64-x86-64
+
+      - name: Build x86 (32-bit) exe
+        env:
+          CGO_ENABLED: '1'
+          GOOS: windows
+          GOARCH: '386'
+          CC: i686-w64-mingw32-gcc
+          CXX: i686-w64-mingw32-g++
+        run: |
+          mkdir -p dist
+          go build -ldflags "-s -w -H windowsgui" \
+            -o "dist/lanfile-x86-${{ needs.tag-annotation.outputs.tag_name }}.exe" \
+            ./cmd/lanfile
+
+      - name: Build x64 (64-bit) exe
+        env:
+          CGO_ENABLED: '1'
+          GOOS: windows
+          GOARCH: amd64
+          CC: x86_64-w64-mingw32-gcc
+          CXX: x86_64-w64-mingw32-g++
+        run: |
+          mkdir -p dist
+          go build -ldflags "-s -w -H windowsgui" \
+            -o "dist/lanfile-x64-${{ needs.tag-annotation.outputs.tag_name }}.exe" \
+            ./cmd/lanfile
+
+      - name: Show build artifacts
+        run: ls -lh dist/
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.tag-annotation.outputs.tag_name }}
+          ANNOTATION: ${{ needs.tag-annotation.outputs.annotation }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$ANNOTATION" > release-notes.md
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --title "$TAG_NAME" --notes-file release-notes.md
+            gh release upload "$TAG_NAME" dist/*.exe --clobber
+          else
+            gh release create "$TAG_NAME" dist/*.exe \
+              --title "$TAG_NAME" \
+              --notes-file release-notes.md \
+              --verify-tag
+          fi

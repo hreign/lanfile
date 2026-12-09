@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>局域网文件中转</title>
+  <style>
+    html { -webkit-text-size-adjust: 100%; }
+    *, *::before, *::after { box-sizing: border-box; }
+
+    :root {
+      --brand-1: #818cf8;
+      --brand-2: #6366f1;
+      --brand-deep: #4f46e5;
+      --ink: #2b2654;
+      --muted: #6b6799;
+      --border-soft: #e2e3f7;
+      --tab-inactive: #8a87ac;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 24px 16px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(150deg, #eef2ff 0%, #e0e7ff 55%, #ede9fe 100%);
+      color: var(--ink);
+      font-family: "PingFang SC", "Microsoft YaHei", "HarmonyOS6 Sans SC",
+        ui-rounded, "SF Pro Display", -apple-system, BlinkMacSystemFont,
+        "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    /* 装饰光斑 */
+    .orb { position: fixed; border-radius: 50%; filter: blur(80px); opacity: .55; pointer-events: none; z-index: 0; }
+    .orb-1 { width: 420px; height: 420px; background: linear-gradient(135deg, #a5b4fc, #c7d2fe); top: -150px; right: -130px; }
+    .orb-2 { width: 340px; height: 340px; background: linear-gradient(135deg, #c7d2fe, #ddd6fe); bottom: -140px; left: -90px; }
+    .orb-3 { width: 220px; height: 220px; background: #ddd6fe; bottom: 10%; right: -60px; }
+
+    /* 主卡片 */
+    .app {
+      position: relative;
+      z-index: 1;
+      width: min(440px, 100%);
+      padding: 30px 28px 34px;
+      background: rgba(255, 255, 255, .72);
+      -webkit-backdrop-filter: blur(20px);
+      backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, .9);
+      border-radius: 24px;
+      box-shadow: 0 24px 48px -20px rgba(30, 27, 75, .4);
+    }
+
+    .app-header { text-align: center; margin-bottom: 24px; }
+    .brand-mark { display: inline-flex; padding: 10px; background: linear-gradient(135deg, var(--brand-1), var(--brand-2)); border-radius: 16px; color: #fff; box-shadow: 0 10px 20px -10px rgba(129, 140, 248, .65); }
+    .brand-mark svg { display: block; }
+    .app-header h1 { margin: 10px 0 4px; font-size: 22px; font-weight: 700; letter-spacing: 1px; }
+    .app-header p { margin: 0; color: var(--muted); font-size: 13px; font-weight: 500; }
+
+    /* ===== 切换胶囊 ===== */
+    .mode-switch { position: relative; display: flex; gap: 2px; padding: 3px; background: linear-gradient(180deg, #f4f5fc, #eceefc); border: 1px solid rgba(129, 140, 248, .18); border-radius: 999px; margin-bottom: 26px; }
+    .mode-tab { position: relative; z-index: 2; flex: 1; border: 0; background: transparent; padding: 9px 0; border-radius: 999px; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--tab-inactive); display: inline-flex; align-items: center; justify-content: center; gap: 7px; transition: color .3s; }
+    .mode-tab:hover { color: #5453a2; }
+    .mode-tab.is-active { color: var(--brand-deep); }
+    .mode-pill { position: absolute; top: 3px; left: 3px; width: calc(50% - 4px); height: calc(100% - 6px); border-radius: 999px; background: #ffffff; box-shadow: 0 2px 6px rgba(79, 70, 229, .25); transition: transform .5s cubic-bezier(.2, .8, .2, 1); }
+    .mode-switch[data-mode="upload"] .mode-pill { transform: translateX(100%); }
+
+    /* ===== 面板 ===== */
+    .panel-wrap { position: relative; min-height: 320px; }
+
+    .panel {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(14px) scale(.985);
+      transition: opacity .5s cubic-bezier(.2, .8, .2, 1), transform .5s cubic-bezier(.2, .8, .2, 1);
+      border: 1px solid #efefef;
+      padding: 16px;
+      border-radius: 16px;
+    }
+
+    /* active 面板用 relative 定位，撑高父容器 */
+    .panel.is-active {
+      position: relative;
+      pointer-events: auto;
+      opacity: 1;
+      transform: none;
+    }
+
+    /* 取件区 */
+    .take-box { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 22px; }
+    .take-visual { width: 118px; height: 118px; border-radius: 26px; background: linear-gradient(140deg, #f1f3fc, #ffffff); border: 1.5px dashed #c4cbef; display: grid; place-items: center; color: #a5b4fc; flex-shrink: 0; }
+    .code-form { width: 100%; display: flex; gap: 10px; align-items: stretch; }
+    .input-code { flex: 1; min-width: 0; border: 1px solid var(--border-soft); background: #fff; border-radius: 14px; padding: 13px 16px; font-size: 16px; font-weight: 600; color: #3d35a0; letter-spacing: .5px; outline: none; transition: border-color .25s, box-shadow .25s; }
+    .input-code::placeholder { color: #b3add1; }
+    .input-code:focus { border-color: var(--brand-1); box-shadow: 0 0 0 3px rgba(129, 140, 248, .22); }
+
+    /* ===== 通用按钮 ===== */
+    .btn { border: 0; border-radius: 14px; padding: 13px 22px; color: #fff; background: linear-gradient(135deg, var(--brand-1), var(--brand-2)); font-weight: 600; font-size: 15.5px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; transition: transform .2s, box-shadow .2s, filter .2s, opacity .2s, background .25s; }
+    .btn:hover { transform: translateY(-1px); box-shadow: 0 12px 22px -10px rgba(99, 102, 241, .75); }
+    .btn:disabled { opacity: .55; cursor: not-allowed; transform: none; box-shadow: none; }
+    .btn-lg { padding: 14px 24px; font-size: 16px; }
+    .btn-full { width: 100%; justify-content: center; }
+    .btn svg { color: #fff; }
+    .btn[data-loading="1"] .btn-label { display: none; }
+    .btn[data-loading="1"]::after { content: ""; width: 16px; height: 16px; border: 2px solid rgba(255, 255, 255, .85); border-top-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+
+    /* 分享按钮 */
+    .btn-share { background: linear-gradient(135deg, #34d399, #10b981); margin-bottom: 10px; }
+    .btn-share:hover { box-shadow: 0 12px 22px -10px rgba(16, 185, 129, .75); }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ===== 上传区 ===== */
+    .drop-zone { position: relative; width: 100%; border-radius: 18px; margin-bottom: 16px; border: 2px dashed #c7d2fe; background: linear-gradient(180deg, #f9faff, #fff); color: var(--muted); padding: 38px 20px 32px; text-align: center; cursor: pointer; transition: border-color .3s, background .3s, box-shadow .3s; user-select: none; }
+    .drop-zone:hover { border-color: #a5b4fc; background: linear-gradient(180deg, #eef2ff, #fff); }
+    .drop-zone.is-drag { border-color: var(--brand-1); background: linear-gradient(180deg, #eef2ff, #fff); box-shadow: 0 0 0 1px var(--brand-1), 0 16px 30px -14px rgba(165, 180, 254, .6); }
+    .drop-zone.is-drag .dz-title { color: var(--brand-deep); }
+    .dz-title { margin: 12px 0 4px; font-size: 15px; font-weight: 600; }
+    .dz-hint { font-size: 12.5px; color: #a0a3c4; }
+    .file-input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+
+    .file-row { width: 100%; display: none; align-items: center; gap: 8px; margin-top: 12px; padding: 9px 12px; background: #fff; border: 1px solid var(--border-soft); border-radius: 12px; font-size: 13.5px; font-weight: 500; color: var(--ink); box-shadow: 0 4px 12px -8px rgba(30, 27, 75, .35); }
+    .file-row.show { display: flex; }
+    .file-row svg { flex-shrink: 0; }
+    .btn-text { margin-left: auto; border: 0; background: transparent; cursor: pointer; width: 24px; height: 24px; border-radius: 8px; color: var(--muted); font-size: 16px; line-height: 1; }
+    .btn-text:hover { background: #f1f0fb; color: var(--brand-deep); }
+
+    /* ===== 取件码历史 ===== */
+    .code-history { width: 100%; margin-top: 16px; display: none; }
+    .code-history.show { display: block; }
+    .code-history-title { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
+    .code-history-item { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #fff; border: 1px solid var(--border-soft); border-radius: 10px; margin-bottom: 6px; font-size: 13px; }
+    .code-history-code { font-weight: 700; color: #312e81; letter-spacing: 1px; }
+    .code-history-expire { color: var(--muted); font-size: 11px; margin-left: auto; }
+    .code-history-copy { border: 0; background: linear-gradient(135deg, #34d399, #10b981); color: #fff; border-radius: 8px; padding: 4px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+    .code-history-copy:hover { filter: brightness(1.1); }
+
+    /* ===== 弹窗 ===== */
+    .modal-layer { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px; background: rgba(17, 24, 39, .45); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); opacity: 0; pointer-events: none; transition: opacity .3s ease; overflow-y: auto; }
+    .modal-layer.is-open { opacity: 1; pointer-events: auto; }
+    .modal-card { position: relative; width: min(460px, 100%); padding: 30px; background: #fff; border-radius: 24px; box-shadow: 0 28px 70px -30px rgba(30, 27, 75, .55); text-align: center; max-height: 90vh; }
+    .modal-close { position: absolute; top: 14px; right: 14px; width: 34px; height: 34px; border: 0; background: #f3f2fb; color: var(--muted); border-radius: 50%; font-size: 18px; line-height: 1; cursor: pointer; }
+    .modal-close:hover { background: var(--brand-1); color: #fff; }
+    .modal-success { display: inline-flex; padding: 10px; margin-bottom: 10px; background: linear-gradient(135deg, #bbf7d0, #34d399); border-radius: 20px; color: #065f46; box-shadow: 0 10px 20px -10px rgba(52, 211, 153, .65); }
+    .modal-title { margin: 6px 0 4px; font-size: 20px; font-weight: 700; }
+    .modal-sub { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; }
+
+    /* 弹窗内容：上下结构 */
+    .modal-body { display: flex; flex-direction: column; align-items: center; gap: 16px; margin-bottom: 20px; }
+
+    /* 二维码区域 */
+    .qr-wrap { width: 176px; background: #fff; border: 1px solid var(--border-soft); border-radius: 16px; padding: 12px; text-align: center; box-shadow: 0 8px 20px -10px rgba(30, 27, 75, .25); }
+    .qr-wrap img { display: block; width: 148px; height: 148px; margin: 0 auto; }
+    .qr-caption { color: var(--muted); font-size: 12px; margin-top: 6px; }
+    .qr-fallback { width: 148px; height: 148px; border: 1px dashed var(--border-soft); border-radius: 12px; display: grid; place-items: center; color: var(--muted); font-size: 12px; line-height: 1.6; margin: 0 auto; }
+
+    /* 取件码区域：取件码和复制按钮同行 */
+    .code-row { display: flex; align-items: center; gap: 10px; width: 100%; justify-content: center; }
+    .code-show { display: inline-block; padding: 14px 20px; border-radius: 14px; background: #f5f3ff; border: 1px solid #e5e2fb; color: #312e81; font-size: 24px; font-weight: 700; letter-spacing: 2px; font-variant-numeric: tabular-nums; user-select: all; transition: border-color .2s; }
+    .code-show:hover { border-color: var(--brand-1); }
+    .btn-copy-code { border: 0; border-radius: 12px; padding: 10px 16px; color: #fff; background: linear-gradient(135deg, var(--brand-1), var(--brand-2)); font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap; transition: transform .2s, box-shadow .2s; }
+    .btn-copy-code:hover { transform: translateY(-1px); box-shadow: 0 8px 16px -8px rgba(99, 102, 241, .65); }
+
+    .modal-expire { margin: 12px 0 24px; color: #6b6484; font-size: 13px; }
+    .modal-expire strong { color: var(--brand-deep); white-space: nowrap; }
+
+    /* ===== Toast ===== */
+    .toast { position: fixed; left: 50%; bottom: 36px; transform: translateX(-50%) translateY(20px); padding: 12px 22px; background: #111827; color: #fff; border-radius: 12px; font-size: 14px; line-height: 1.4; box-shadow: 0 10px 25px -12px rgba(0, 0, 0, .7); opacity: 0; pointer-events: none; transition: all .35s cubic-bezier(.2, .8, .2, 1); z-index: 30; max-width: min(86vw, 420px); }
+    .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
+
+    [hidden] { display: none !important; }
+
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); border: 0; }
+
+    /* 多文件选择列表 */
+    .file-list { width: 100%; display: none; flex-direction: column; gap: 8px; margin-top: 12px; }
+    .file-list.show { display: flex; }
+    .file-list-item { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #fff; border: 1px solid var(--border-soft); border-radius: 12px; font-size: 14px; cursor: pointer; transition: border-color .2s; }
+    .file-list-item:hover { border-color: var(--brand-1); }
+    .file-list-item svg { flex-shrink: 0; }
+    .file-list-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-list-item-size { color: var(--muted); font-size: 12px; }
+
+    @media (max-width: 420px) {
+      body { padding: 16px 12px; }
+      .app { padding: 22px 16px 26px; }
+      .code-form { align-items: center; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+
+<body>
+
+  <!-- 装饰光斑 -->
+  <div class="orb orb-1"></div>
+  <div class="orb orb-2"></div>
+  <div class="orb orb-3"></div>
+
+  <main class="app">
+
+    <header class="app-header">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+          stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.2v10.6" />
+          <path d="M12 20.8v-10.6" />
+          <path d="M6.6 5.6 3.4 8.8 6.6 12" />
+          <path d="M17.4 18.4 20.6 15.2 17.4 12" />
+        </svg>
+      </span>
+      <h1>局域网文件中转</h1>
+      <p>上传文件生成取件码 · 凭码取件</p>
+    </header>
+
+    <!-- 模式切换（默认激活：取件） -->
+    <div class="mode-switch" role="tablist" data-mode="take">
+      <div class="mode-pill" aria-hidden="true"></div>
+      <button type="button" class="mode-tab is-active" role="tab" aria-selected="true" data-mode="take" id="tabTake">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 16.5V4" />
+          <path d="m7.5 12.5 4.5 4.5 4.5-4.5" />
+        </svg>
+        <span class="btn-label">取件</span>
+      </button>
+      <button type="button" class="mode-tab" role="tab" aria-selected="false" data-mode="upload" id="tabUpload">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 16.5A4.5 4.5 0 0 1 8.5 12a4.5 4.5 0 0 1 4.5-4.5h3" />
+          <path d="M7.5 13.5L12 9l4.5 4.5" />
+        </svg>
+        <span class="btn-label">上传</span>
+      </button>
+    </div>
+
+    <div class="panel-wrap">
+
+      <!-- 取货/提取（默认页面） -->
+      <section class="panel is-active" id="panelTake" role="tabpanel">
+        <div class="take-box">
+          <div class="take-visual" aria-hidden="true">
+            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+              <rect x="4.5" y="4.5" width="15" height="15" rx="3" fill="#eef2ff" stroke="#b7c0f0" />
+              <path d="M8 8h2v2H8zM14 8h2v2h-2zM8 14h2v2H8zM14 14h2v2h-2" stroke="#a5b4fc" stroke-width="1.4" />
+              <path d="M9 9v3M9 12h3M15 9v3M15 12h-3" stroke="#c4cbef" stroke-width="1.2" />
+            </svg>
+          </div>
+          <form class="code-form" id="takeForm" onsubmit="return false">
+            <label for="takeCode" class="sr-only">请输入取件码</label>
+            <input id="takeCode" class="input-code" type="text" autocomplete="off" autocapitalize="off"
+              spellcheck="false" placeholder="请输入取件码" />
+            <button type="button" class="btn btn-lg" id="btnTake">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <path d="M7 10 12 5l5 5" />
+                <path d="M12 3v11" />
+              </svg>
+              <span class="btn-label">取件</span>
+            </button>
+          </form>
+          <!-- 多文件选择列表 -->
+          <div class="file-list" id="fileList"></div>
+        </div>
+      </section>
+
+      <!-- 上传 -->
+      <section class="panel" id="panelUpload" role="tabpanel">
+        <div style="width:100%">
+          <div class="drop-zone" id="dropZone">
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+              stroke-linecap="round" stroke-linejoin="round" color="#a5b4fc">
+              <path d="M8 16.5A4 4 0 1 1 16 12 4 4 0 0 1 8 16.5z" />
+              <path d="M12 12V4" />
+              <path d="M9 7l6 6 6-6" />
+            </svg>
+            <p class="dz-title">点击选择文件，或拖拽到此处</p>
+            <p class="dz-hint">上传成功后生成取件码与二维码</p>
+            <input type="file" id="fileInput" class="file-input" />
+          </div>
+          <div class="file-row" id="fileRow">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round" color="#6366f1">
+              <path d="M4 22h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v13a2 2 0 0 1-2 2z" />
+              <path d="M9 12h6" />
+              <path d="M9 15h4" />
+            </svg>
+            <span class="file-name" id="fileName"></span>
+            <button type="button" class="btn-text" id="removeFile" aria-label="取消选择">×</button>
+          </div>
+          <button type="button" class="btn btn-lg btn-full" id="btnUpload" style="margin-top:4px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2v12" />
+              <path
+                d="M16.6 6.6 14.2 9H7.6c-1.1 0-2 .9-2 2v4c0 1.1.9 2 2 2h8.4l2.4 2.4A3.98 3.98 0 0 0 22 16.9V7.1c0-1.1-.9-2-2-2h-5z" />
+            </svg>
+            <span class="btn-label">上传并生成取件码</span>
+          </button>
+
+          <!-- 取件码历史记录 -->
+          <div class="code-history" id="codeHistory">
+            <p class="code-history-title">最近取件码</p>
+            <div id="codeHistoryList"></div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- 上传成功弹窗 -->
+  <div class="modal-layer" id="modalLayer" hidden>
+    <div class="modal-card">
+      <button type="button" class="modal-close" id="modalClose" aria-label="关闭">×</button>
+      <span class="modal-success" aria-hidden="true">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+          stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+          <polyline points="22 4 12 14.01 9 11.01" />
+        </svg>
+      </span>
+      <h2 class="modal-title">上传成功</h2>
+      <p class="modal-sub">请将取件码或二维码告知对方</p>
+
+      <div class="modal-body">
+        <!-- 二维码（上） -->
+        <div class="qr-wrap">
+          <img id="qrImage" src="" alt="二维码" />
+          <div class="qr-fallback" id="qrFallback" hidden>二维码生成失败<br />请直接使用取件码取件</div>
+          <p class="qr-caption">扫码取件</p>
+        </div>
+        <!-- 取件码 + 复制按钮（下，同行） -->
+        <div class="code-row">
+          <span class="code-show" id="showCode">——</span>
+          <button type="button" class="btn-copy-code" id="btnCopy" aria-label="复制取件码">复制</button>
+        </div>
+      </div>
+
+      <p class="modal-expire">取件码 <strong id="expireText">24 小时</strong> 后失效，请及时取用</p>
+
+      <button type="button" class="btn btn-lg btn-full btn-share" id="btnShare">复制分享文案</button>
+      <button type="button" class="btn btn-lg btn-full" id="btnDone">完成</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var CONFIG = {
+        uploadUrl: "/api/upload",
+        retrieveUrl: "/api/retrieve",
+        configUrl: "/api/config",
+        qrcodeUrl: "/api/qrcode",
+        expireText: "24 小时",
+      };
+
+      var $ = function (sel) { return document.querySelector(sel); };
+
+      /* ---------- 从后端加载配置 ---------- */
+      function loadConfig() {
+        fetch(CONFIG.configUrl).then(function (res) { return res.json(); }).then(function (data) {
+          if (data && data.expireText) {
+            CONFIG.expireText = data.expireText;
+          }
+        })["catch"](function () { });
+      }
+      loadConfig();
+
+      /* ---------- 模式切换 ---------- */
+      var mode = "take";
+      var modeSwitch = $(".mode-switch");
+      var tabTake = $("#tabTake"), tabUpload = $("#tabUpload");
+      var panelTake = $("#panelTake"), panelUpload = $("#panelUpload");
+
+      function setMode(next) {
+        if (mode === next) return;
+        mode = next;
+        modeSwitch.dataset.mode = next;
+        tabTake.classList.toggle("is-active", next === "take");
+        tabUpload.classList.toggle("is-active", next === "upload");
+        panelTake.classList.toggle("is-active", next === "take");
+        panelUpload.classList.toggle("is-active", next === "upload");
+        tabTake.setAttribute("aria-selected", next === "take");
+        tabUpload.setAttribute("aria-selected", next === "upload");
+      }
+      tabTake.addEventListener("click", function () { setMode("take"); });
+      tabUpload.addEventListener("click", function () { setMode("upload"); });
+
+      /* ---------- Toast ---------- */
+      function toast(msg, ms) {
+        ms = (typeof ms === "number") ? ms : 2800;
+        var el = $("#toast");
+        el.textContent = msg;
+        el.hidden = false;
+        el.classList.add("is-show");
+        clearTimeout(toast.timer);
+        toast.timer = setTimeout(function () {
+          el.classList.remove("is-show");
+          setTimeout(function () { el.hidden = true; }, 320);
+        }, ms);
+      }
+
+      /* ---------- 复制工具（兼容 HTTP 环境） ---------- */
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(text);
+        }
+        return new Promise(function (resolve, reject) {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.left = "-9999px";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand("copy");
+            resolve();
+          } catch (e) {
+            reject(e);
+          }
+          ta.remove();
+        });
+      }
+
+      /* ---------- 上传：拖拽 + 选择 ---------- */
+      var selectedFile = null;
+      var dz = $("#dropZone");
+      var fileInput = $("#fileInput");
+      var fileRow = $("#fileRow");
+      var fileName = $("#fileName");
+      var removeFileBtn = $("#removeFile");
+
+      var FILE_ICON =
+        '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+        'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" color="#6366f1">' +
+        '<path d="M4 22h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v13a2 2 0 0 1-2 2z"/>' +
+        '<path d="M9 12h6"/><path d="M9 15h4"/></svg>';
+
+      function formatSize(bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+        return (bytes / 1024 / 1024).toFixed(2) + " MB";
+      }
+
+      function bindFile(file) {
+        selectedFile = file;
+        fileName.innerHTML = FILE_ICON + ' ' + file.name + ' <span style="color:#a0a3c4">· ' +
+          formatSize(file.size) + '</span>';
+        fileRow.classList.add("show");
+      }
+      function clearFile() {
+        selectedFile = null;
+        fileInput.value = "";
+        fileRow.classList.remove("show");
+      }
+
+      fileInput.addEventListener("change", function () {
+        if (fileInput.files.length) bindFile(fileInput.files[0]);
+      });
+      removeFileBtn.addEventListener("click", clearFile);
+
+      var dzCount = 0;
+      dz.addEventListener("dragenter", function (e) { e.preventDefault(); if (++dzCount === 1) dz.classList.add("is-drag"); });
+      dz.addEventListener("dragover", function (e) { e.preventDefault(); });
+      dz.addEventListener("dragleave", function (e) { e.preventDefault(); if (--dzCount === 0) dz.classList.remove("is-drag"); });
+      dz.addEventListener("drop", function (e) {
+        e.preventDefault();
+        dzCount = 0; dz.classList.remove("is-drag");
+        if (e.dataTransfer.files.length) bindFile(e.dataTransfer.files[0]);
+      });
+      window.addEventListener("dragover", function (e) { e.preventDefault(); });
+      window.addEventListener("drop", function (e) { e.preventDefault(); });
+
+      /* ---------- 按钮Loading ---------- */
+      function toggleLoading(btn, on) {
+        btn.dataset.loading = on ? "1" : "0";
+        btn.disabled = !!on;
+      }
+
+      /* ---------- 上传请求 ---------- */
+      function parseCode(data) {
+        if (data && typeof data === "object") {
+          if (typeof data.code === "string") return data.code;
+          if (typeof data.takeCode === "string") return data.takeCode;
+          if (typeof data.id === "string") return data.id;
+          if (data.data && typeof data.data.code === "string") return data.data.code;
+        }
+        return null;
+      }
+
+      function upload(file) {
+        var fd = new FormData();
+        fd.append("file", file);
+        return fetch(CONFIG.uploadUrl, { method: "POST", body: fd }).then(function (res) {
+          if (!res.ok) return res.text().then(function (t) {
+            throw new Error("上传接口报错（HTTP " + res.status + "）" + (t ? "：" + t.slice(0, 80) : ""));
+          });
+          return res.json();
+        }).then(function (data) {
+          var code = parseCode(data);
+          if (!code) throw new Error("返回数据找不到取件码字段");
+          if (data.expireAtStr) {
+            saveCodeRecord(code, data.expireAtStr);
+          }
+          return { code: code, expireAtStr: data.expireAtStr || "" };
+        })["catch"](function (err) {
+          if (err && err.name === "TypeError") throw new Error("连不上上传接口，请确认服务已启动");
+          throw err;
+        });
+      }
+
+      var btnUpload = $("#btnUpload");
+      btnUpload.addEventListener("click", function () {
+        if (!selectedFile) { toast("请先选择一个文件"); return; }
+        toggleLoading(btnUpload, true);
+        upload(selectedFile).then(function (result) {
+          clearFile();
+          openSuccessModal(result.code, result.expireAtStr);
+        })["catch"](function (err) {
+          toast(err && err.message ? err.message : "上传失败");
+        })["finally"](function () {
+          toggleLoading(btnUpload, false);
+        });
+      });
+
+      /* ---------- 取件：先校验取件码，再下载 ---------- */
+      var codeInput = $("#takeCode");
+      var fileListEl = $("#fileList");
+
+      function downloadFile(code, file) {
+        var url = "/download/" + encodeURIComponent(code) + "/" + encodeURIComponent(file.id);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = file.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        toast("下载已开始：" + file.name);
+      }
+
+      function take() {
+        var code = codeInput.value.trim().toUpperCase();
+        if (!code) { toast("请输入取件码"); return; }
+        fileListEl.classList.remove("show");
+        fileListEl.innerHTML = "";
+
+        fetch(CONFIG.retrieveUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: code })
+        }).then(function (res) {
+          if (res.status === 404) throw new Error("取件码不存在或已过期");
+          if (!res.ok) throw new Error("取件失败（HTTP " + res.status + "）");
+          return res.json();
+        }).then(function (data) {
+          if (!data.files || data.files.length === 0) throw new Error("没有可下载的文件");
+          if (data.files.length === 1) {
+            downloadFile(code, data.files[0]);
+          } else {
+            showFileList(code, data.files);
+          }
+        })["catch"](function (err) {
+          toast(err && err.message ? err.message : "取件失败");
+        });
+      }
+
+      function showFileList(code, files) {
+        var html = "";
+        for (var i = 0; i < files.length; i++) {
+          var f = files[i];
+          html += '<div class="file-list-item" data-code="' + code + '" data-id="' + f.id + '" data-name="' + f.name + '">' +
+            FILE_ICON +
+            '<span class="file-list-item-name">' + f.name + '</span>' +
+            '<span class="file-list-item-size">' + formatSize(f.size) + '</span>' +
+            '</div>';
+        }
+        fileListEl.innerHTML = html;
+        fileListEl.classList.add("show");
+        var items = fileListEl.querySelectorAll(".file-list-item");
+        for (var j = 0; j < items.length; j++) {
+          items[j].addEventListener("click", function () {
+            var c = this.getAttribute("data-code");
+            var id = this.getAttribute("data-id");
+            var name = this.getAttribute("data-name");
+            downloadFile(c, { id: id, name: name });
+          });
+        }
+      }
+
+      $("#btnTake").addEventListener("click", take);
+      codeInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); take(); }
+      });
+      document.getElementById("takeForm").addEventListener("submit", function (e) { e.preventDefault(); take(); });
+
+      /* ---------- 上传成功弹窗 + 二维码 ---------- */
+      var modal = $("#modalLayer");
+      var showCode = $("#showCode");
+      var lastExpireAtStr = "";
+
+      function renderQr(text) {
+        var img = $("#qrImage");
+        var fb = $("#qrFallback");
+        img.onerror = function () {
+          img.style.display = "none";
+          fb.hidden = false;
+        };
+        img.onload = function () {
+          img.style.display = "";
+          fb.hidden = true;
+        };
+        img.src = CONFIG.qrcodeUrl + "?text=" + encodeURIComponent(text);
+      }
+
+      function openSuccessModal(code, expireAtStr) {
+        showCode.textContent = code;
+        lastExpireAtStr = expireAtStr || "";
+        $("#expireText").textContent = CONFIG.expireText;
+        var qrText = location.origin + "/?code=" + encodeURIComponent(code);
+        renderQr(qrText);
+        modal.hidden = false;
+        void modal.offsetWidth;
+        modal.classList.add("is-open");
+        document.body.style.overflow = "hidden";
+      }
+
+      function closeModal() {
+        modal.classList.remove("is-open");
+        setTimeout(function () {
+          modal.hidden = true;
+          document.body.style.overflow = "";
+        }, 300);
+      }
+      $("#modalClose").addEventListener("click", closeModal);
+      $("#btnDone").addEventListener("click", closeModal);
+      modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(); });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && !modal.hidden) closeModal();
+      });
+
+      /* ---------- 复制取件码 ---------- */
+      var btnCopy = $("#btnCopy");
+      btnCopy.addEventListener("click", function () {
+        var code = showCode.textContent;
+        copyText(code).then(function () {
+          btnCopy.textContent = "已复制";
+          toast("取件码已复制到剪贴板", 1200);
+        })["catch"](function () {
+          toast("复制失败，请手动选择取件码");
+        });
+        setTimeout(function () { if (btnCopy.textContent === "已复制") btnCopy.textContent = "复制"; }, 1300);
+      });
+
+      /* ---------- 复制分享文案 ---------- */
+      function buildShareText(code, expireAtStr) {
+        var link = location.origin + "/?code=" + encodeURIComponent(code);
+        return "✨ 我给你传了个文件，请查收！\n" +
+          "取件码：" + code + "\n" +
+          "取件链接：" + link + "\n" +
+          "凭码或扫码即可取件，" + expireAtStr + " 前有效，请尽快查收~";
+      }
+
+      var btnShare = $("#btnShare");
+      btnShare.addEventListener("click", function () {
+        var code = showCode.textContent;
+        var text = buildShareText(code, lastExpireAtStr || CONFIG.expireText);
+        copyText(text).then(function () {
+          toast("分享文案已复制到剪贴板", 1500);
+        })["catch"](function () {
+          toast("复制失败，请手动复制");
+        });
+      });
+
+      /* ---------- localStorage 取件码记录（24小时自动过期） ---------- */
+      var STORAGE_KEY = "lanfile_codes";
+      var RECORD_TTL = 24 * 60 * 60 * 1000;
+
+      function saveCodeRecord(code, expireAtStr) {
+        var records = loadCodeRecords();
+        var link = location.origin + "/?code=" + encodeURIComponent(code);
+        records.unshift({
+          code: code,
+          link: link,
+          expireAtStr: expireAtStr,
+          savedAt: Date.now()
+        });
+        if (records.length > 20) records = records.slice(0, 20);
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(records)); } catch (e) {}
+        renderCodeHistory();
+      }
+
+      function loadCodeRecords() {
+        try {
+          var raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return [];
+          var records = JSON.parse(raw);
+          if (!Array.isArray(records)) return [];
+          var now = Date.now();
+          var valid = [];
+          for (var i = 0; i < records.length; i++) {
+            if (records[i] && records[i].savedAt && (now - records[i].savedAt) < RECORD_TTL) {
+              valid.push(records[i]);
+            }
+          }
+          if (valid.length !== records.length) {
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(valid)); } catch (e) {}
+          }
+          return valid;
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function renderCodeHistory() {
+        var records = loadCodeRecords();
+        var listEl = $("#codeHistoryList");
+        var wrapEl = $("#codeHistory");
+        if (records.length === 0) {
+          wrapEl.classList.remove("show");
+          listEl.innerHTML = "";
+          return;
+        }
+        wrapEl.classList.add("show");
+        var html = "";
+        for (var i = 0; i < records.length; i++) {
+          var r = records[i];
+          html += '<div class="code-history-item">' +
+            '<span class="code-history-code">' + r.code + '</span>' +
+            '<span class="code-history-expire">' + (r.expireAtStr || "") + '</span>' +
+            '<button type="button" class="code-history-copy" data-code="' + r.code + '" data-expire="' + (r.expireAtStr || "") + '">复制分享</button>' +
+            '</div>';
+        }
+        listEl.innerHTML = html;
+        var btns = listEl.querySelectorAll(".code-history-copy");
+        for (var j = 0; j < btns.length; j++) {
+          btns[j].addEventListener("click", function () {
+            var c = this.getAttribute("data-code");
+            var e = this.getAttribute("data-expire");
+            var text = buildShareText(c, e);
+            copyText(text).then(function () {
+              toast("分享文案已复制到剪贴板", 1500);
+            })["catch"](function () {
+              toast("复制失败，请手动复制");
+            });
+          });
+        }
+      }
+
+      renderCodeHistory();
+
+      /* ---------- URL 参数自动填入取件码 ---------- */
+      (function () {
+        var params = new URLSearchParams(location.search);
+        var code = params.get("code");
+        if (code) {
+          codeInput.value = code.toUpperCase();
+          setMode("take");
+          codeInput.focus();
+        }
+      })();
+
+    })();
+  </script>
+</body>
+
+</html>

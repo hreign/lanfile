@@ -1,0 +1,22 @@
+# 构建产物 / build output
+dist/
+*.exe
+*.exe~
+
+# 运行时数据 / runtime data
+lanfile_storage/
+config.json
+
+# Go 工作区 / Go workspace
+vendor/
+
+# IDE 配置与缓存 / IDE configs & caches
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.codeartsdoer
+.DS_Store
+Thumbs.db
+.security
